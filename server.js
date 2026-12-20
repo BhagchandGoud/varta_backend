@@ -59,6 +59,7 @@ const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5050",
   "https://bhagchandgoud.github.io",
+  "https://varta-frontend-azure.vercel.app",
 
 ].map((origin) => origin?.trim()).filter(Boolean);
 
