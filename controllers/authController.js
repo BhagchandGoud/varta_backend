@@ -353,7 +353,7 @@ export const login = async (req, res) => {
       });
     }
 
-    const isValidPassword = bcrypt.compareSync(password, user.password);
+    const isValidPassword = await bcrypt.compare(password, user.password);
     if (!isValidPassword) {
       return res.status(401).json({
         success: false,

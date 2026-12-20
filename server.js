@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import cookieParser from "cookie-parser";
 import { createServer as createHttpServer } from "http";
 import { Server } from "socket.io";
+import jwt from "jsonwebtoken";
 
 import UserModel from "./models/UserModel.js";
 
@@ -142,6 +143,25 @@ const io = new Server(server, {
   },
 });
 
+// Authenticate sockets before they can join user rooms or send real-time events.
+io.use((socket, next) => {
+  try {
+    const cookieToken = socket.handshake.headers.cookie
+      ?.split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith("token="))
+      ?.slice("token=".length);
+    const token = socket.handshake.auth?.token || (cookieToken ? decodeURIComponent(cookieToken) : null);
+    if (!token) return next(new Error("Authentication required"));
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (!decoded?.userId) return next(new Error("Invalid authentication token"));
+    socket.userId = String(decoded.userId);
+    next();
+  } catch {
+    next(new Error("Invalid or expired authentication token"));
+  }
+});
+
 const onlineUsers = new Map();
 const geoHash = new GEOHASH();
 
@@ -166,29 +186,25 @@ const emitOnlineUsers = () => {
 };
 
 io.on("connection", (socket) => {
+  socket.join(socket.userId);
 
   socket.emit("me", socket.id);
 
   socket.on("join", (user) => {
-    if (!user || !user.userId) {
-      socket.emit("join-error", { message: "Invalid user data" });
+    if (user?.userId && String(user.userId) !== socket.userId) {
+      socket.emit("join-error", { message: "User identity does not match the authenticated session" });
       return;
     }
+    socket.username = typeof user?.username === "string" ? user.username.slice(0, 50) : "User";
 
-
-    socket.userId = user.userId;
-    socket.username = user.username;
-
-    socket.join(user.userId);
-
-    const existingUser = onlineUsers.get(user.userId);
+    const existingUser = onlineUsers.get(socket.userId);
     if (existingUser) {
       existingUser.socketId = socket.id;
     } else {
-      onlineUsers.set(user.userId, {
-        userId: user.userId,
+      onlineUsers.set(socket.userId, {
+        userId: socket.userId,
         socketId: socket.id,
-        name: user.username,
+        name: socket.username,
         latitude: null,
         longitude: null,
         geoHash: null,
@@ -196,21 +212,21 @@ io.on("connection", (socket) => {
       });
     }
     emitOnlineUsers();
-    socket.emit("join-success", { userId: user.userId });
+    socket.emit("join-success", { userId: socket.userId });
   });
 
-  socket.on("typing", ({ senderId, receiverId }) => {
-    handleTyping(io, { senderId, receiverId });
+  socket.on("typing", ({ receiverId }) => {
+    handleTyping(io, { senderId: socket.userId, receiverId });
   });
 
-  socket.on("stop-typing", ({ senderId, receiverId }) => {
-    handleStopTyping(io, { senderId, receiverId });
+  socket.on("stop-typing", ({ receiverId }) => {
+    handleStopTyping(io, { senderId: socket.userId, receiverId });
   });
 
   socket.on(
     "markMessage-read",
-    ({ message, senderId, receiverId, status, messageId }) => {
-      handleMarkRead(io, { message, senderId, receiverId, status, messageId });
+    ({ message, receiverId, status, messageId }) => {
+      handleMarkRead(io, { message, senderId: socket.userId, receiverId, status, messageId });
     },
   );
 

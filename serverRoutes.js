@@ -7,9 +7,17 @@ import adminRoutes from './routers/adminRoutes.js';
 
 export const serverRoutes = (app) => {
     app.get('/api/v3/health', (req, res) => {
+        const redisConfigured = Boolean(process.env.REDIS_URL);
+        const redisReady = Boolean(req.app.locals.redisClient?.isReady);
         res.status(200).json({
-            success: true,
-            message: 'Server is running',
+            success: !redisConfigured || redisReady,
+            status: redisConfigured && !redisReady ? 'degraded' : 'ok',
+            message: redisConfigured && !redisReady
+                ? 'Server is running; Redis is unavailable'
+                : 'Server is running',
+            dependencies: {
+                redis: redisConfigured ? (redisReady ? 'ready' : 'unavailable') : 'not-configured',
+            },
             timestamp: new Date().toISOString(),
             uptime: process.uptime(),
         });
